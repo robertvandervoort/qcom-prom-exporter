@@ -28,7 +28,7 @@ upstream `msm` GPU driver), Ubuntu 24.04, kernel 6.8**. Not yet run on a `kgsl` 
 (Qualcomm Linux) or on other chips.
 
 GPU support on `msm` boards needs libqcperf with
-[qualcomm/libqcperf#PR-TBD](https://github.com/qualcomm/libqcperf/pulls) (adds the `msm`
+[qualcomm/libqcperf#36](https://github.com/qualcomm/libqcperf/pull/36) (adds the `msm`
 driver to its GPU backend). With stock libqcperf the GPU metrics are off on those boards
 (`qcom_exporter_backend_up{backend="gpu"} 0`); everything else works.
 
