@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qcom-prom-exporter"
+version = "0.1.0"
+description = "Prometheus exporter for Qualcomm Linux boards: Hexagon NPU, Adreno GPU, thermal domains (via libqcperf) and board power"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+qcom-prom-exporter = "qcom_prom_exporter.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

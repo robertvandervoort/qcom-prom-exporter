@@ -1,0 +1,18 @@
+# Install:
+#   sudo install -m 0644 systemd/qcom-prom-exporter.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now qcom-prom-exporter
+# Runs as root: the GPU reader needs to inspect every process's DRM files, and the
+# DRM debugfs client lists (which make that cheap) are root-only.
+[Unit]
+Description=Prometheus exporter for Qualcomm Hexagon NPU, Adreno GPU, thermal domains and board power
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/qcom-prom-exporter --listen 0.0.0.0:10065
+Environment=QCPERF_LIBRARY=/usr/local/lib/libqcperfCore.so
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
