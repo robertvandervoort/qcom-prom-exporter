@@ -54,6 +54,10 @@ Nothing needs a desktop: no display server, GNOME or X is used or assumed.
 | `qcom_npu_clock_hertz` | gauge | Hz | Q6 clock, mean over the sampling window |
 | `qcom_gpu_utilization_ratio`, `qcom_gpu_busy_seconds_total` | gauge, counter | 0..1, s | Adreno GPU busy share |
 | `qcom_gpu_clock_hertz` | gauge | Hz | GPU clock (on `msm`, the last set clock while the GPU is suspended) |
+| `qcom_gpu_clock_max_hertz` | gauge | Hz | Highest GPU clock allowed now (devfreq `max_freq`; thermal limits lower it) |
+| `qcom_gpu_powered_seconds_total` | counter | s | Time the GPU was powered (runtime PM) |
+| `qcom_gpu_clients` | gauge | | Open DRM clients on the GPU (`msm` only) |
+| `qcom_gpu_resident_memory_bytes` | gauge | bytes | GPU buffer memory resident for all DRM clients (`msm` only) |
 | `qcom_thermal_domain_celsius{domain}` | gauge | °C | Temperature of a thermal domain |
 | `qcom_thermal_domain_cooling_ratio{domain}` | gauge | 0..1 | Cooling (throttling) level of a domain |
 | `qcom_hwmon_energy_joules_total{chip,sensor}` | counter | J | Energy through a hwmon power sensor; `rate()` gives mean watts |
@@ -61,11 +65,18 @@ Nothing needs a desktop: no display server, GNOME or X is used or assumed.
 | `qcom_hwmon_power_peak_watts{chip,sensor}` | gauge | W | Highest sample in the peak window (default 15 s) |
 | `qcom_exporter_backend_up{backend}` | gauge | 0/1 | libqcperf backend connected and streaming |
 | `qcom_exporter_samples_total{backend}` | counter | | Samples received per backend |
+| `qcom_exporter_backend_restarts_total{backend}` | counter | | Backend restarted because its samples stopped (for example a DSP restart) |
 | `qcom_exporter_cpu_seconds_total` | counter | s | The exporter's own CPU time |
 | `qcom_exporter_info{version,libqcperf}` | gauge | | Version and the libqcperf file loaded |
 
 Each metric's first sample after start only sets a baseline: the NPU's first answer averages
 over an unknown time before the exporter started.
+
+A backend that cannot start (the DSP is not up yet at boot, say) is retried after 30 s, then
+with the wait doubling up to 16 minutes. A backend whose samples stop for 10 s (or three
+streaming periods) is stopped and started again. The GPU max clock, powered time and DRM client
+figures come from sysfs and `/proc` directly, every 5 s (`--gpu-device-interval`), not from
+libqcperf.
 
 ## Install
 
@@ -134,6 +145,7 @@ so its GPU cost should be lower; not yet measured headless.
 | NPU load during a Hexagon memory-read test that keeps the DSP about 87% busy for 4.7 s | 66.7% over the 6.1 s window around it (4.1 s busy, as expected) |
 | Board power against a separate service integrating the same INA232 | same within the noise when idle |
 | Shutdown on SIGTERM | clean, 8 of 8 |
+| Stop and restart each libqcperf backend (NPU, GPU, thermal) 3 times in one process | same sample count every run |
 
 Most of the GPU reader's cost is finding DRM clients: listing every process's open files costs
 10-19 ms of CPU per pass as root here. libqcperf does that pass only once a second, looks only

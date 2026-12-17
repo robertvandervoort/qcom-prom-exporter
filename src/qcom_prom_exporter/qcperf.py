@@ -33,6 +33,9 @@ CAPABILITY_NAME_MAX_LEN = 64
 MAX_RATES = 32
 
 
+RC_CALLBACK_ALREADY_SET = 14  # QC_PERF_RETURN_CODE_CALLBACK_ALREADY_SET
+
+
 class GenericType(ctypes.Structure):
     _fields_ = [
         ("data_type", ctypes.c_int),
@@ -169,6 +172,11 @@ class QcPerf:
         self._lib.qcperf_disconnect_backend.argtypes = [ctypes.c_int]
         self._sessions: dict[int, Session] = {}
         self._lock = threading.Lock()
+        # One data callback per backend for the life of the process. libqcperf's NPU and GPU
+        # backends keep their callback after disconnect and refuse a second one
+        # (CALLBACK_ALREADY_SET), so a restarted backend reuses the first and we swap the handler.
+        self._handlers: dict[int, list] = {}
+        self._keep: list = []  # message callbacks libqcperf may still hold
         rc = self._lib.qcperf_init()
         if rc != 0:
             raise OSError(f"qcperf_init failed ({rc})")
@@ -216,22 +224,34 @@ class QcPerf:
         sampling = nearest(capability.sampling_rates, sampling_ms)
         streaming = nearest(capability.streaming_rates, streaming_ms)
 
-        def on_data(data_ptr):
-            data = data_ptr.contents
-            samples = []
-            for k in range(data.metric_response_len):
-                r = data.metric_response[k]
-                v = r.metric_value.value()
-                if v is not None:
-                    samples.append(Sample(r.metric_id, r.timestamp, v))
-            try:
-                on_samples(samples)
-            except Exception:  # a bug in the exporter must not unwind into C
-                log.exception("backend %d: sample handler failed", backend_id)
-            return 0
+        entry = self._handlers.get(backend_id)
+        if entry is None:
+            holder: list = [on_samples]
 
-        data_cb = DATA_CALLBACK(on_data)
+            def on_data(data_ptr):
+                data = data_ptr.contents
+                samples = []
+                for k in range(data.metric_response_len):
+                    r = data.metric_response[k]
+                    v = r.metric_value.value()
+                    if v is not None:
+                        samples.append(Sample(r.metric_id, r.timestamp, v))
+                try:
+                    holder[0](samples)
+                except Exception:  # a bug in the exporter must not unwind into C
+                    log.exception("backend %d: sample handler failed", backend_id)
+                return 0
+
+            entry = [holder, DATA_CALLBACK(on_data), False]
+            self._handlers[backend_id] = entry
+        entry[0][0] = on_samples
+        data_cb = entry[1]
         rc = self._lib.qcperf_set_data_callback(backend_id, data_cb)
+        if rc == RC_CALLBACK_ALREADY_SET and entry[2]:
+            rc = 0  # ours, from an earlier start of this backend
+        if rc == 0:
+            entry[2] = True
+        self._keep.append(msg_cb)
         request = Request(capability_id, streaming, sampling)
         if rc == 0:
             rc = self._lib.qcperf_start(backend_id, ctypes.byref(request))
@@ -242,6 +262,14 @@ class QcPerf:
             self._sessions[backend_id] = Session(backend_id, capability, request, [msg_cb, data_cb])
         log.info("backend %d (%s): sampling %d ms, streaming %d ms", backend_id, capability.name, sampling, streaming)
         return capability
+
+    def stop(self, backend_id: int) -> None:
+        """Stop and disconnect one backend, if it is running."""
+        with self._lock:
+            s = self._sessions.pop(backend_id, None)
+        if s:
+            self._lib.qcperf_stop(s.backend_id, ctypes.byref(s.request))
+            self._lib.qcperf_disconnect_backend(s.backend_id)
 
     def stop_all(self) -> None:
         with self._lock:

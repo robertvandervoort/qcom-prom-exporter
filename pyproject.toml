@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qcom-prom-exporter"
-version = "0.1.0"
+version = "0.2.0"
 description = "Prometheus exporter for Qualcomm Linux boards: Hexagon NPU, Adreno GPU, thermal domains (via libqcperf) and board power"
 readme = "README.md"
 license = "MIT"

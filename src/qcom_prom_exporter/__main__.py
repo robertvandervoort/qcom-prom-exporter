@@ -10,14 +10,17 @@ import resource
 import signal
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
-from .collectors import HwmonPower, QcPerfBackend
+from .collectors import GpuDevice, HwmonPower, QcPerfBackend
 from .metrics import Store
 from .qcperf import BACKEND_DSP_NPU, BACKEND_LINUX_THERMAL, BACKEND_QCOM_LINUX_GPU, QcPerf
 
 log = logging.getLogger("qcom_prom_exporter")
+
+WATCHDOG_S = 5.0  # how often stalled or failed libqcperf backends are checked
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -37,6 +40,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-gpu", action="store_true", help="skip the Adreno GPU backend")
     p.add_argument("--no-thermal", action="store_true", help="skip the thermal domain backend")
     p.add_argument("--no-power", action="store_true", help="skip hwmon power")
+    p.add_argument("--gpu-device-interval", type=float, default=5.0, help="seconds between reads of GPU max clock, powered time and DRM clients (default %(default)s)")
+    p.add_argument("--no-gpu-device", action="store_true", help="skip GPU max clock, powered time and DRM client memory")
     p.add_argument("--log-level", default="INFO")
     return p.parse_args(argv)
 
@@ -125,8 +130,18 @@ def main(argv: list[str] | None = None) -> int:
         if power.sensors:
             power.start()
 
+    gpu_device = None
+    if not args.no_gpu_device:
+        gpu_device = GpuDevice(store, args.gpu_device_interval)
+        log.info("GPU devfreq: %s", gpu_device.devfreq or "none")
+        gpu_device.start()
+
     server = serve(store, args.listen) if args.listen else None
-    while signal.sigtimedwait(stop_signals, args.textfile_interval if args.textfile else 3600) is None:
+    tick = min(args.textfile_interval, WATCHDOG_S) if args.textfile else WATCHDOG_S
+    while signal.sigtimedwait(stop_signals, tick) is None:
+        now = time.monotonic()
+        for backend in backends:
+            backend.check(qcperf, now)
         if args.textfile:
             try:
                 write_textfile(store, args.textfile)
@@ -137,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         server.shutdown()
     if power:
         power.stop()
+    if gpu_device:
+        gpu_device.stop()
     if qcperf:
         qcperf.stop_all()
     return 0
